@@ -149,7 +149,9 @@ function startRound(courseName, tee) {
 const targets = () => computeTargets(round.holes, round.goal);
 
 function renderHole() {
-  const t = targets(), i = round.hole, h = t[i], sc = round.scores[i];
+  round.putts ??= Array(18).fill(null); // rounds started before putts existed
+  const t = targets(), i = round.hole, h = t[i], sc = round.scores[i], pt = round.putts[i];
+  const putts = puttStats(round);
   const played = round.scores.map((s, k) => s == null ? null : k).filter(k => k != null);
   const vsPar = played.reduce((a, k) => a + round.scores[k] - t[k].par, 0);
   const vsTgt = played.reduce((a, k) => a + round.scores[k] - t[k].target, 0);
@@ -162,11 +164,18 @@ function renderHole() {
         <div class="par"><small>PAR</small><b>${h.par}</b></div>
         <div class="tgt"><small>YOUR TARGET</small><b>${h.target}</b></div>
       </div>
+      <div class="step-label">SCORE</div>
       <div class="stepper"><button id="minus">−</button><div class="sc">${sc ?? '–'}</div><button id="plus">+</button></div>
+      <div class="step-label">PUTTS</div>
+      <div class="stepper small"><button id="pminus" aria-label="Fewer putts">−</button><div class="sc">${pt ?? '–'}</div><button id="pplus" aria-label="More putts">+</button></div>
       <div class="row"><button class="sec" id="prev" ${i === 0 ? 'disabled' : ''}>◀ Prev</button>
         <button class="sec" id="next">${i === 17 ? 'Finish' : 'Next ▶'}</button></div>
     </div>
-    <p class="status">Through ${played.length}: ${fmtVs(vsPar)} vs par · ${fmtVs(vsTgt)} vs target</p>`;
+    <p class="status">Through ${played.length}: ${fmtVs(vsPar)} vs par · ${fmtVs(vsTgt)} vs target${putts.holes ? ` · ${putts.total} putts` : ''}</p>`;
+  // First tap starts at 2 putts (+) or 1 putt (−); 0 is allowed for a hole-out from off the green.
+  const setPutts = v => { round.putts[i] = Math.max(0, v); save(); renderHole(); };
+  $('#pplus').onclick = () => setPutts((pt ?? 1) + 1);
+  $('#pminus').onclick = () => setPutts((pt ?? 2) - 1);
   const set = v => { round.scores[i] = Math.max(1, v); save(); renderHole(); };
   $('#plus').onclick = () => set((sc ?? h.target - 1) + 1);
   $('#minus').onclick = () => set((sc ?? h.target + 1) - 1);
@@ -175,6 +184,11 @@ function renderHole() {
 }
 
 // ---------- Card ----------
+function puttStats(r) {
+  const entered = (r.putts || []).filter(p => p != null);
+  return { total: entered.reduce((a, p) => a + p, 0), holes: entered.length };
+}
+
 function cardRows(r) {
   const t = computeTargets(r.holes, r.goal);
   let tp = 0, tt = 0, ts = 0, rows = '';
@@ -182,16 +196,17 @@ function cardRows(r) {
     const s = r.scores[i];
     tp += h.par; tt += h.target; if (s != null) ts += s;
     const cls = s == null ? '' : s <= h.target ? 'good' : 'bad';
-    rows += `<tr><td>${i + 1}</td><td>${h.si}</td><td>${h.par}</td><td>${h.target}</td><td class="${cls}">${s ?? ''}</td></tr>`;
+    rows += `<tr><td>${i + 1}</td><td>${h.si}</td><td>${h.par}</td><td>${h.target}</td><td class="${cls}">${s ?? ''}</td><td>${r.putts?.[i] ?? ''}</td></tr>`;
   });
   return { rows, tp, tt, ts, done: r.scores.filter(s => s != null).length };
 }
 
 function renderCard() {
-  const c = cardRows(round);
+  const c = cardRows(round), p = puttStats(round);
   app.innerHTML = `<div class="card"><b>${esc(round.courseName)}</b> · Goal ${round.goal}
-    <table><tr><th>Hole</th><th>Idx</th><th>Par</th><th>Target</th><th>Score</th></tr>${c.rows}
-    <tr><th>Total</th><th></th><th>${c.tp}</th><th>${c.tt}</th><th>${c.done ? c.ts : ''}</th></tr></table>
+    <table><tr><th>Hole</th><th>Idx</th><th>Par</th><th>Target</th><th>Score</th><th>Putts</th></tr>${c.rows}
+    <tr><th>Total</th><th></th><th>${c.tp}</th><th>${c.tt}</th><th>${c.done ? c.ts : ''}</th><th>${p.holes ? p.total : ''}</th></tr></table>
+    ${p.holes ? `<p class="status">${p.total} putts over ${p.holes} holes · ${(p.total / p.holes).toFixed(1)} per hole</p>` : ''}
     <p class="status">${c.done === 18 ? `Final ${c.ts} (${fmtVs(c.ts - c.tp)}) — ${c.ts <= round.goal ? 'goal met! 🎉' : (c.ts - round.goal) + ' over goal'}` : `${c.done}/18 holes scored`}</p>
     <button class="primary" id="finish">Save to history &amp; new round</button></div>`;
   $('#finish').onclick = () => {
@@ -205,8 +220,9 @@ function renderCard() {
 function renderHistory() {
   const hist = store.get('gsk_history', []);
   app.innerHTML = hist.length ? hist.map((r, i) => {
-    const c = cardRows(r);
-    return `<div class="card"><b>${esc(r.courseName)}</b><div class="hint">${new Date(r.date).toLocaleDateString()} · Goal ${r.goal}</div>
+    const c = cardRows(r), p = puttStats(r);
+    const puttText = p.holes ? ` · ${p.total} putts${p.holes < 18 ? ` (${p.holes} holes)` : ''}` : '';
+    return `<div class="card"><b>${esc(r.courseName)}</b><div class="hint">${new Date(r.date).toLocaleDateString()} · Goal ${r.goal}${puttText}</div>
       <div class="row"><div style="font-size:26px">${c.ts} <small>(${fmtVs(c.ts - c.tp)})</small></div>
       <button class="sec del" data-i="${i}" style="flex:0 0 auto;color:var(--red)">Delete</button></div></div>`;
   }).join('') + '<button class="sec" id="clearall" style="width:100%;color:var(--red);margin-top:6px">Delete all history</button>'
